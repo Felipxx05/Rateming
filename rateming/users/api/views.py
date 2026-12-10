@@ -1,0 +1,145 @@
+from rest_framework import status
+from rest_framework.views import APIView
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+from django.shortcuts import get_object_or_404
+from drf_yasg import openapi
+from drf_yasg.utils import swagger_auto_schema
+from users.models import User
+from users.api.serializers import UserRegisterSerializer, UserSerializer, UserUpdateSerializer
+
+USER_REGISTER_REQUEST = openapi.Schema(
+    type=openapi.TYPE_OBJECT,
+    required=['username', 'password'],
+    properties={
+        'username': openapi.Schema(type=openapi.TYPE_STRING),
+        'email': openapi.Schema(type=openapi.TYPE_STRING, format='email'),
+        'password': openapi.Schema(type=openapi.TYPE_STRING, format='password'),
+    },
+    example={
+        'username': 'gamer123',
+        'email': 'gamer@example.com',
+        'password': 'ExamplePassword123!',
+    },
+)
+
+USER_UPDATE_REQUEST = openapi.Schema(
+    type=openapi.TYPE_OBJECT,
+    properties={
+        'first_name': openapi.Schema(type=openapi.TYPE_STRING),
+        'last_name': openapi.Schema(type=openapi.TYPE_STRING),
+        'bio': openapi.Schema(type=openapi.TYPE_STRING),
+        'avatar': openapi.Schema(
+            type=openapi.TYPE_STRING,
+            description='Optional image file; upload with multipart/form-data.',
+        ),
+    },
+    example={
+        'first_name': 'Alex',
+        'last_name': 'Gamer',
+        'bio': 'Fan de los videojuegos',
+    },
+)
+
+
+class UserRegister(APIView):
+    @swagger_auto_schema(
+        request_body=USER_REGISTER_REQUEST,
+        responses={200: UserRegisterSerializer},
+        operation_description='Register a user account.',
+    )
+    def post(self, request):
+        serializer = UserRegisterSerializer(data=request.data)
+        
+        if serializer.is_valid(raise_exception=True):
+            serializer.save()
+            return Response(serializer.data)
+        
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+class UserView(APIView):
+    permission_classes = [IsAuthenticated]
+    
+    @swagger_auto_schema(responses={200: UserSerializer})
+    def get(self, request):
+        serializer = UserSerializer(request.user)
+        return Response(serializer.data)
+    
+    @swagger_auto_schema(
+        request_body=USER_UPDATE_REQUEST,
+        responses={200: UserSerializer},
+    )
+    def put(self, request):
+        user = User.objects.get(id=request.user.id)
+        serializer = UserUpdateSerializer(user, data=request.data)
+        if serializer.is_valid(raise_exception=True):
+            serializer.save()
+            return Response(serializer.data)
+    
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+    @swagger_auto_schema(
+        request_body=USER_UPDATE_REQUEST,
+        responses={200: UserSerializer},
+    )
+    def patch(self, request):
+        serializer = UserUpdateSerializer(
+            request.user,
+            data=request.data,
+            partial=True,
+        )
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data)
+
+    def delete(self, request):
+        request.user.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+class UserDetailView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    @swagger_auto_schema(responses={200: UserSerializer})
+    def get(self, request, username):
+        user = get_object_or_404(User, username=username)
+        serializer = UserSerializer(user)
+        return Response(serializer.data)
+
+class UserFollowView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    @swagger_auto_schema(
+        responses={
+            204: 'Followed successfully.',
+            400: 'You cannot follow yourself.',
+        },
+        operation_description='Follow the user identified by username. No request body is required.',
+    )
+    def post(self, request, username):
+        user = get_object_or_404(User, username=username)
+        if user == request.user:
+            return Response(
+                {'detail': 'You cannot follow yourself.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        request.user.following.add(user)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    @swagger_auto_schema(
+        responses={
+            204: 'Unfollowed successfully.',
+            400: 'You cannot unfollow yourself.',
+        },
+        operation_description='Unfollow the user identified by username. No request body is required.',
+    )
+    def delete(self, request, username):
+        user = get_object_or_404(User, username=username)
+        if user == request.user:
+            return Response(
+                {'detail': 'You cannot unfollow yourself.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        request.user.following.remove(user)
+        return Response(status=status.HTTP_204_NO_CONTENT)

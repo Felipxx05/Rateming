@@ -1,0 +1,238 @@
+from datetime import timedelta
+from decimal import Decimal
+
+from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
+from django.db import IntegrityError, transaction
+from django.test import TestCase
+from django.utils import timezone
+from rest_framework.test import APIClient
+
+from games.models import Game
+from logs.models import GameLog
+
+
+class GameLogModelTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(
+            username='gamer',
+            password='test-password',
+        )
+        self.game = Game.objects.create(external_id=1, title='Example game')
+
+    def test_user_cannot_create_duplicate_log_for_same_game(self):
+        GameLog.objects.create(user=self.user, game=self.game)
+
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                GameLog.objects.create(user=self.user, game=self.game)
+
+    def test_rating_accepts_half_stars_and_rejects_other_steps(self):
+        log = GameLog(user=self.user, game=self.game, rating=Decimal('3.5'))
+        log.full_clean()
+
+        log.rating = Decimal('3.7')
+        with self.assertRaises(ValidationError):
+            log.full_clean()
+
+
+class GameLogAPITests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.user = get_user_model().objects.create_user(
+            username='gamer',
+            password='test-password',
+        )
+        self.other_user = get_user_model().objects.create_user(
+            username='another-gamer',
+            password='test-password',
+        )
+        self.game = Game.objects.create(external_id=100, title='Example game')
+        self.other_game = Game.objects.create(
+            external_id=200,
+            title='Another game',
+        )
+
+    def test_only_authenticated_users_can_create_logs(self):
+        response = self.client.post(
+            '/api/logs/',
+            {'game': self.game.external_id, 'review': 'Great game'},
+        )
+
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(GameLog.objects.count(), 0)
+
+    def test_create_updates_existing_log_for_same_user_and_game(self):
+        self.client.force_authenticate(user=self.user)
+        payload = {
+            'game': self.game.external_id,
+            'status': GameLog.Status.PLAYING,
+            'rating': '4.0',
+            'review': 'First thoughts',
+        }
+
+        first_response = self.client.post('/api/logs/', payload)
+        payload['status'] = GameLog.Status.COMPLETED
+        payload['review'] = 'Finished it'
+        second_response = self.client.post('/api/logs/', payload)
+
+        self.assertEqual(first_response.status_code, 201)
+        self.assertEqual(second_response.status_code, 200)
+        self.assertEqual(GameLog.objects.count(), 1)
+        log = GameLog.objects.get(user=self.user, game=self.game)
+        self.assertEqual(log.status, GameLog.Status.COMPLETED)
+        self.assertEqual(log.review, 'Finished it')
+
+    def test_user_logs_can_be_filtered_by_status(self):
+        completed_log = GameLog.objects.create(
+            user=self.user,
+            game=self.game,
+            status=GameLog.Status.COMPLETED,
+        )
+        GameLog.objects.create(
+            user=self.user,
+            game=self.other_game,
+            status=GameLog.Status.PLAYING,
+        )
+
+        response = self.client.get(
+            f'/api/user/{self.user.username}/logs/?status=completed'
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([item['id'] for item in response.json()], [completed_log.id])
+
+    def test_game_logs_list_only_reviews_for_requested_game(self):
+        matching_log = GameLog.objects.create(
+            user=self.user,
+            game=self.game,
+        )
+        GameLog.objects.create(user=self.other_user, game=self.other_game)
+
+        response = self.client.get(f'/api/games/{self.game.external_id}/logs/')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([item['id'] for item in response.json()], [matching_log.id])
+
+    def test_authenticated_user_can_like_a_review_and_remove_the_like(self):
+        log = GameLog.objects.create(user=self.user, game=self.game)
+        self.client.force_authenticate(user=self.other_user)
+        likes_url = f'/api/logs/{log.id}/likes/'
+
+        first_like = self.client.post(likes_url)
+        repeated_like = self.client.post(likes_url)
+
+        self.assertEqual(first_like.status_code, 200)
+        self.assertEqual(first_like.json(), {'likes_count': 1})
+        self.assertEqual(repeated_like.json(), {'likes_count': 1})
+        self.assertTrue(log.likes.filter(pk=self.other_user.pk).exists())
+
+        public_list = self.client.get(f'/api/games/{self.game.external_id}/logs/')
+        self.assertEqual(public_list.status_code, 200)
+        self.assertEqual(public_list.json()[0]['user'], self.user.username)
+        self.assertEqual(public_list.json()[0]['likes_count'], 1)
+
+        remove_like = self.client.delete(likes_url)
+        self.assertEqual(remove_like.status_code, 200)
+        self.assertEqual(remove_like.json(), {'likes_count': 0})
+
+    def test_anonymous_user_cannot_like_a_review(self):
+        log = GameLog.objects.create(user=self.user, game=self.game)
+
+        response = self.client.post(f'/api/logs/{log.id}/likes/')
+
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(log.likes.count(), 0)
+
+    def test_feed_reviews_defaults_to_latest_and_is_public(self):
+        older_log = GameLog.objects.create(user=self.user, game=self.game)
+        newer_log = GameLog.objects.create(
+            user=self.other_user,
+            game=self.other_game,
+        )
+        GameLog.objects.filter(pk=older_log.pk).update(
+            created_at=timezone.now() - timedelta(days=1)
+        )
+
+        response = self.client.get('/api/feed/reviews/')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json()['results'][0]['id'],
+            newer_log.id,
+        )
+
+    def test_feed_reviews_can_be_sorted_by_popularity(self):
+        less_popular = GameLog.objects.create(
+            user=self.user,
+            game=self.game,
+        )
+        popular = GameLog.objects.create(
+            user=self.other_user,
+            game=self.other_game,
+        )
+        popular.likes.add(self.user)
+
+        response = self.client.get('/api/feed/reviews/?sort=popular')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['results'][0]['id'], popular.id)
+        self.assertEqual(response.json()['results'][0]['likes_count'], 1)
+        self.assertNotEqual(response.json()['results'][0]['id'], less_popular.id)
+
+    def test_feed_games_ranks_recently_discussed_games(self):
+        GameLog.objects.create(user=self.user, game=self.game)
+        GameLog.objects.create(user=self.other_user, game=self.game)
+        GameLog.objects.create(user=self.user, game=self.other_game)
+
+        response = self.client.get('/api/feed/games/')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['results'][0]['external_id'], self.game.external_id)
+        self.assertEqual(response.json()['results'][0]['review_count'], 2)
+
+    def test_feed_games_excludes_activity_older_than_seven_days(self):
+        old_log = GameLog.objects.create(user=self.user, game=self.game)
+        GameLog.objects.filter(pk=old_log.pk).update(
+            created_at=timezone.now() - timedelta(days=8)
+        )
+
+        response = self.client.get('/api/feed/games/')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['results'], [])
+
+    def test_feed_reviews_rejects_unknown_sort_order(self):
+        response = self.client.get('/api/feed/reviews/?sort=oldest')
+
+        self.assertEqual(response.status_code, 400)
+
+    def test_only_owner_can_update_or_delete_log(self):
+        log = GameLog.objects.create(user=self.user, game=self.game)
+        self.client.force_authenticate(user=self.other_user)
+
+        update_response = self.client.patch(
+            f'/api/logs/{log.id}/',
+            {'review': 'Not mine'},
+        )
+        delete_response = self.client.delete(f'/api/logs/{log.id}/')
+
+        self.assertEqual(update_response.status_code, 403)
+        self.assertEqual(delete_response.status_code, 403)
+        self.assertTrue(GameLog.objects.filter(pk=log.id).exists())
+        self.assertEqual(log.review, '')
+
+        self.client.force_authenticate(user=self.user)
+        update_response = self.client.patch(
+            f'/api/logs/{log.id}/',
+            {'review': 'My review'},
+        )
+        self.assertEqual(update_response.status_code, 200)
+        self.assertEqual(
+            GameLog.objects.get(pk=log.id).review,
+            'My review',
+        )
+
+        delete_response = self.client.delete(f'/api/logs/{log.id}/')
+        self.assertEqual(delete_response.status_code, 204)
+        self.assertFalse(GameLog.objects.filter(pk=log.id).exists())

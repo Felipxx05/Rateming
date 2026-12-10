@@ -1,0 +1,246 @@
+from django.shortcuts import get_object_or_404
+from django.db.models import Count, Max
+from django.utils import timezone
+from datetime import timedelta
+from drf_yasg import openapi
+from drf_yasg.utils import swagger_auto_schema
+from rest_framework import generics, status
+from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from games.models import Game
+from logs.api.pagination import FeedPagination
+from logs.api.serializers import (
+    FeedGameSerializer,
+    GameLogReadSerializer,
+    GameLogWriteSerializer,
+)
+from logs.models import GameLog
+from users.models import User
+
+GAME_LOG_CREATE_REQUEST = openapi.Schema(
+    type=openapi.TYPE_OBJECT,
+    required=['game'],
+    properties={
+        'game': openapi.Schema(
+            type=openapi.TYPE_INTEGER,
+            description='RAWG external game ID.',
+        ),
+        'status': openapi.Schema(
+            type=openapi.TYPE_STRING,
+            enum=list(GameLog.Status.values),
+        ),
+        'rating': openapi.Schema(
+            type=openapi.TYPE_NUMBER,
+            minimum=0.5,
+            maximum=5,
+            description='Optional rating in half-star increments.',
+        ),
+        'review': openapi.Schema(type=openapi.TYPE_STRING),
+    },
+    example={
+        'game': 3498,
+        'status': 'completed',
+        'rating': 4.5,
+        'review': 'Una gran experiencia.',
+    },
+)
+
+GAME_LOG_PATCH_REQUEST = openapi.Schema(
+    type=openapi.TYPE_OBJECT,
+    properties={
+        'status': openapi.Schema(
+            type=openapi.TYPE_STRING,
+            enum=list(GameLog.Status.values),
+        ),
+        'rating': openapi.Schema(
+            type=openapi.TYPE_NUMBER,
+            minimum=0.5,
+            maximum=5,
+            description='Optional rating in half-star increments.',
+        ),
+        'review': openapi.Schema(type=openapi.TYPE_STRING),
+    },
+    example={
+        'status': 'completed',
+        'rating': 4.5,
+        'review': 'Una gran experiencia.',
+    },
+)
+
+
+class UserGameLogListView(generics.ListAPIView):
+    permission_classes = [AllowAny]
+    serializer_class = GameLogReadSerializer
+
+    def get_queryset(self):
+        user = get_object_or_404(User, username=self.kwargs['username'])
+        queryset = GameLog.objects.filter(
+            user=user
+        ).select_related('user', 'game').annotate(
+            likes_count=Count('likes', distinct=True)
+        )
+        log_status = self.request.query_params.get('status')
+
+        if log_status:
+            if log_status not in GameLog.Status.values:
+                raise ValidationError({
+                    'status': f'Choose one of: {", ".join(GameLog.Status.values)}.'
+                })
+            queryset = queryset.filter(status=log_status)
+
+        return queryset
+
+
+class GameGameLogListView(generics.ListAPIView):
+    permission_classes = [AllowAny]
+    serializer_class = GameLogReadSerializer
+
+    def get_queryset(self):
+        game = get_object_or_404(
+            Game,
+            external_id=self.kwargs['external_id'],
+        )
+        return GameLog.objects.filter(
+            game=game
+        ).select_related('user', 'game').annotate(
+            likes_count=Count('likes', distinct=True)
+        )
+
+
+class FeedReviewListView(generics.ListAPIView):
+    permission_classes = [AllowAny]
+    serializer_class = GameLogReadSerializer
+    pagination_class = FeedPagination
+
+    def get_queryset(self):
+        sort = self.request.query_params.get('sort', 'latest')
+        queryset = GameLog.objects.select_related('user', 'game').annotate(
+            likes_count=Count('likes', distinct=True)
+        )
+
+        if sort == 'latest':
+            return queryset.order_by('-created_at', '-id')
+        if sort == 'popular':
+            return queryset.order_by('-likes_count', '-created_at', '-id')
+
+        raise ValidationError({
+            'sort': 'Choose either "latest" or "popular".'
+        })
+
+
+class FeedGameListView(generics.ListAPIView):
+    permission_classes = [AllowAny]
+    serializer_class = FeedGameSerializer
+    pagination_class = FeedPagination
+
+    def get_queryset(self):
+        week_ago = timezone.now() - timedelta(days=7)
+        return Game.objects.filter(
+            logs__created_at__gte=week_ago,
+        ).annotate(
+            review_count=Count('logs', distinct=True),
+            last_activity_at=Max('logs__created_at'),
+        ).order_by(
+            '-review_count',
+            '-last_activity_at',
+            'title',
+        )
+
+
+class GameLogCreateView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    @swagger_auto_schema(
+        request_body=GAME_LOG_CREATE_REQUEST,
+        responses={
+            200: GameLogReadSerializer,
+            201: GameLogReadSerializer,
+        },
+        operation_description=(
+            'Create a game log or update the authenticated user\'s existing log '
+            'for the same game.'
+        ),
+    )
+    def post(self, request):
+        serializer = GameLogWriteSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data.copy()
+        game = data.pop('game')
+
+        game_log, created = GameLog.objects.update_or_create(
+            user=request.user,
+            game=game,
+            defaults=data,
+        )
+        response_serializer = GameLogReadSerializer(game_log)
+        response_status = status.HTTP_201_CREATED if created else status.HTTP_200_OK
+        return Response(response_serializer.data, status=response_status)
+
+
+class GameLogDetailView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get_owned_log(self, request, log_id):
+        game_log = get_object_or_404(
+            GameLog.objects.select_related('game'),
+            pk=log_id,
+        )
+        if game_log.user_id != request.user.id:
+            raise PermissionDenied('Solo puedes modificar tus propias reseñas.')
+        return game_log
+
+    @swagger_auto_schema(
+        request_body=GAME_LOG_PATCH_REQUEST,
+        responses={200: GameLogReadSerializer},
+        operation_description='Partially update your own game log.',
+    )
+    def patch(self, request, log_id):
+        game_log = self.get_owned_log(request, log_id)
+        serializer = GameLogWriteSerializer(
+            game_log,
+            data=request.data,
+            partial=True,
+        )
+        serializer.is_valid(raise_exception=True)
+        game_log = serializer.save()
+        return Response(GameLogReadSerializer(game_log).data)
+
+    def delete(self, request, log_id):
+        game_log = self.get_owned_log(request, log_id)
+        game_log.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class GameLogLikeView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    @swagger_auto_schema(
+        responses={
+            200: openapi.Response(
+                'Like added.',
+                examples={'application/json': {'likes_count': 1}},
+            )
+        },
+        operation_description='Like this review. No request body is required.',
+    )
+    def post(self, request, log_id):
+        game_log = get_object_or_404(GameLog, pk=log_id)
+        game_log.likes.add(request.user)
+        return Response({'likes_count': game_log.likes.count()})
+
+    @swagger_auto_schema(
+        responses={
+            200: openapi.Response(
+                'Like removed.',
+                examples={'application/json': {'likes_count': 0}},
+            )
+        },
+        operation_description='Remove your like. No request body is required.',
+    )
+    def delete(self, request, log_id):
+        game_log = get_object_or_404(GameLog, pk=log_id)
+        game_log.likes.remove(request.user)
+        return Response({'likes_count': game_log.likes.count()})
