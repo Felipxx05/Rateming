@@ -1,0 +1,2 @@
+FEED_CACHE_VERSION_KEY = 'feed:cache:version'
+FEED_CACHE_TIMEOUT = 60 * 60 * 24

@@ -1,12 +1,18 @@
-from django.utils.dateparse import parse_date
+import hashlib
+import json
+
+from django.core.cache import cache
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from games.models import Game
+from games.services.catalog import save_rawg_game
 from games.services.rawg import RawgAPIError, fetch_rawg
+
+
+GAME_SEARCH_CACHE_TIMEOUT = 60 * 60 * 24
 
 
 class GameSearchView(APIView):
@@ -83,7 +89,22 @@ class GameSearchView(APIView):
                 )
             params['page_size'] = page_size_number
 
-        return Response(fetch_rawg('games', **params))
+        cache_key_params = json.dumps(params, sort_keys=True, ensure_ascii=False)
+        cache_key_hash = hashlib.sha256(
+            cache_key_params.encode('utf-8')
+        ).hexdigest()
+        cache_key = f'games:search:{cache_key_hash}'
+        cached_result = cache.get(cache_key)
+        if cached_result is not None:
+            return Response(json.loads(cached_result))
+
+        result = fetch_rawg('games', **params)
+        cache.set(
+            cache_key,
+            json.dumps(result, ensure_ascii=False),
+            timeout=GAME_SEARCH_CACHE_TIMEOUT,
+        )
+        return Response(result)
 
 
 class GameDetailView(APIView):
@@ -108,42 +129,5 @@ class GameDetailView(APIView):
     )
     def get(self, request, external_id):
         data = fetch_rawg(f'games/{external_id}')
-
-        game_id = data.get('id')
-        title = data.get('name')
-        if not isinstance(game_id, int) or not isinstance(title, str):
-            raise RawgAPIError(detail='RAWG returned incomplete game details.')
-
-        released = parse_date(data.get('released') or '')
-        metacritic = data.get('metacritic')
-        if not isinstance(metacritic, int) or not 0 <= metacritic <= 32767:
-            metacritic = None
-        genres = data.get('genres')
-        platforms = data.get('platforms')
-        if not isinstance(genres, list):
-            genres = []
-        if not isinstance(platforms, list):
-            platforms = []
-
-        Game.objects.update_or_create(
-            external_id=game_id,
-            defaults={
-                'title': title,
-                'background_image': data.get('background_image') or '',
-                'released': released,
-                'metacritic': metacritic,
-                'genres': [
-                    item['name']
-                    for item in genres
-                    if isinstance(item, dict) and isinstance(item.get('name'), str)
-                ],
-                'platforms': [
-                    item['platform']['name']
-                    for item in platforms
-                    if isinstance(item, dict)
-                    and isinstance(item.get('platform'), dict)
-                    and isinstance(item['platform'].get('name'), str)
-                ],
-            },
-        )
+        save_rawg_game(data)
         return Response(data)

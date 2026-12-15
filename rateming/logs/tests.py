@@ -2,14 +2,16 @@ from datetime import timedelta
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
 from games.models import Game
 from logs.models import GameLog
+from logs.tasks import refresh_feed_cache
 
 
 class GameLogModelTests(TestCase):
@@ -36,8 +38,16 @@ class GameLogModelTests(TestCase):
             log.full_clean()
 
 
+@override_settings(
+    CACHES={
+        'default': {
+            'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
+        }
+    }
+)
 class GameLogAPITests(TestCase):
     def setUp(self):
+        cache.clear()
         self.client = APIClient()
         self.user = get_user_model().objects.create_user(
             username='gamer',
@@ -201,6 +211,21 @@ class GameLogAPITests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()['results'], [])
+
+    def test_midnight_feed_task_invalidates_cached_trends(self):
+        first_response = self.client.get('/api/feed/games/')
+        self.assertEqual(first_response.json()['results'], [])
+
+        GameLog.objects.create(user=self.user, game=self.game)
+        cached_response = self.client.get('/api/feed/games/')
+        self.assertEqual(cached_response.json()['results'], [])
+
+        refresh_feed_cache.run()
+        refreshed_response = self.client.get('/api/feed/games/')
+        self.assertEqual(
+            refreshed_response.json()['results'][0]['external_id'],
+            self.game.external_id,
+        )
 
     def test_feed_reviews_rejects_unknown_sort_order(self):
         response = self.client.get('/api/feed/reviews/?sort=oldest')

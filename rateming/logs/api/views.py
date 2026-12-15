@@ -1,7 +1,12 @@
+import hashlib
+import json
+from datetime import timedelta
+
+from django.core.cache import cache
+from django.core.serializers.json import DjangoJSONEncoder
 from django.shortcuts import get_object_or_404
 from django.db.models import Count, Max
 from django.utils import timezone
-from datetime import timedelta
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import generics, status
@@ -17,6 +22,7 @@ from logs.api.serializers import (
     GameLogReadSerializer,
     GameLogWriteSerializer,
 )
+from logs.feed_cache import FEED_CACHE_TIMEOUT, FEED_CACHE_VERSION_KEY
 from logs.models import GameLog
 from users.models import User
 
@@ -110,7 +116,28 @@ class GameGameLogListView(generics.ListAPIView):
         )
 
 
-class FeedReviewListView(generics.ListAPIView):
+class FeedCacheMixin:
+    def list(self, request, *args, **kwargs):
+        version = cache.get(FEED_CACHE_VERSION_KEY, 1)
+        path_hash = hashlib.sha256(
+            request.get_full_path().encode('utf-8')
+        ).hexdigest()
+        cache_key = f'feed:{version}:{path_hash}'
+        cached_data = cache.get(cache_key)
+        if cached_data is not None:
+            return Response(json.loads(cached_data))
+
+        response = super().list(request, *args, **kwargs)
+        if response.status_code == 200:
+            cache.set(
+                cache_key,
+                json.dumps(response.data, cls=DjangoJSONEncoder),
+                timeout=FEED_CACHE_TIMEOUT,
+            )
+        return response
+
+
+class FeedReviewListView(FeedCacheMixin, generics.ListAPIView):
     permission_classes = [AllowAny]
     serializer_class = GameLogReadSerializer
     pagination_class = FeedPagination
@@ -131,7 +158,7 @@ class FeedReviewListView(generics.ListAPIView):
         })
 
 
-class FeedGameListView(generics.ListAPIView):
+class FeedGameListView(FeedCacheMixin, generics.ListAPIView):
     permission_classes = [AllowAny]
     serializer_class = FeedGameSerializer
     pagination_class = FeedPagination
