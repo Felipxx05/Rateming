@@ -1,0 +1,73 @@
+x-django-environment: &django-environment
+  DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:-django-insecure-local-development-key}
+  DJANGO_DEBUG: ${DJANGO_DEBUG:-True}
+  DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:-localhost,127.0.0.1}
+  RAWG_API_KEY: ${RAWG_API_KEY:-}
+  DB_ENGINE: django.db.backends.postgresql
+  DB_NAME: ${POSTGRES_DB:-rateming}
+  DB_USER: ${POSTGRES_USER:-rateming}
+  DB_PASSWORD: ${POSTGRES_PASSWORD:-rateming}
+  DB_HOST: postgres
+  DB_PORT: 5432
+  REDIS_URL: redis://redis:6379/0
+  CELERY_BROKER_URL: redis://redis:6379/1
+  CELERY_RESULT_BACKEND: redis://redis:6379/2
+
+services:
+  app:
+    build: .
+    command: sh -c "python manage.py migrate && python manage.py runserver 0.0.0.0:8000"
+    ports:
+      - "8000:8000"
+    environment: *django-environment
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  celery-worker:
+    build: .
+    command: celery -A rateming worker --loglevel=info
+    environment: *django-environment
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  celery-beat:
+    build: .
+    command: celery -A rateming beat --loglevel=info --schedule=/var/lib/celery/celerybeat-schedule
+    environment: *django-environment
+    volumes:
+      - celerybeat_data:/var/lib/celery
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-rateming}
+      POSTGRES_USER: ${POSTGRES_USER:-rateming}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-rateming}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-rateming} -d ${POSTGRES_DB:-rateming}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  postgres_data:
+  celerybeat_data:
