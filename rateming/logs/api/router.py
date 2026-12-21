@@ -3,6 +3,7 @@ from django.urls import path
 from logs.api.views import (
     FeedGameListView,
     FeedReviewListView,
+    FollowingReviewListView,
     GameGameLogListView,
     GameLogCreateView,
     GameLogDetailView,
@@ -13,6 +14,11 @@ from logs.api.views import (
 
 urlpatterns = [
     path('feed/reviews/', FeedReviewListView.as_view(), name='feed-reviews'),
+    path(
+        'feed/reviews/following/',
+        FollowingReviewListView.as_view(),
+        name='feed-following-reviews',
+    ),
     path('feed/games/', FeedGameListView.as_view(), name='feed-games'),
     path('logs/', GameLogCreateView.as_view(), name='game-log-create'),
     path('logs/<int:log_id>/', GameLogDetailView.as_view(), name='game-log-detail'),

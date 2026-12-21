@@ -6,7 +6,7 @@ urlpatterns = [
     path('', GameSearchView.as_view(), name='game-search'),
     path('<int:external_id>/', GameDetailView.as_view(), name='game-detail'),
     path(
-        '<slug:slug>/',
+        '<slug:game_slug>/',
         GameSlugDetailView.as_view(),
         name='game-detail-by-slug',
     ),

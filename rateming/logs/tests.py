@@ -188,22 +188,39 @@ class GameLogAPITests(TestCase):
         self.assertEqual(response.status_code, 401)
         self.assertEqual(log.likes.count(), 0)
 
-    def test_feed_reviews_defaults_to_latest_and_is_public(self):
-        older_log = GameLog.objects.create(user=self.user, game=self.game)
-        newer_log = GameLog.objects.create(
+    def test_feed_reviews_defaults_to_popular_from_the_last_week(self):
+        popular_log = GameLog.objects.create(user=self.user, game=self.game)
+        newest_log = GameLog.objects.create(
             user=self.other_user,
             game=self.other_game,
         )
-        GameLog.objects.filter(pk=older_log.pk).update(
+        outsider = get_user_model().objects.create_user(
+            username='outsider',
+            password='test-password',
+        )
+        stale_log = GameLog.objects.create(
+            user=outsider,
+            game=Game.objects.create(
+                external_id=300,
+                slug='third-game',
+                title='Third game',
+            ),
+        )
+        popular_log.likes.add(self.other_user)
+        stale_log.likes.add(self.user, self.other_user)
+        GameLog.objects.filter(pk=popular_log.pk).update(
             created_at=timezone.now() - timedelta(days=1)
+        )
+        GameLog.objects.filter(pk=stale_log.pk).update(
+            created_at=timezone.now() - timedelta(days=8)
         )
 
         response = self.client.get('/api/feed/reviews/')
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(
-            response.json()['results'][0]['id'],
-            newer_log.id,
+            [item['id'] for item in response.json()['results']],
+            [popular_log.id, newest_log.id],
         )
 
     def test_feed_reviews_can_be_sorted_by_popularity(self):
@@ -223,6 +240,63 @@ class GameLogAPITests(TestCase):
         self.assertEqual(response.json()['results'][0]['id'], popular.id)
         self.assertEqual(response.json()['results'][0]['likes_count'], 1)
         self.assertNotEqual(response.json()['results'][0]['id'], less_popular.id)
+
+    def test_following_feed_requires_authentication(self):
+        response = self.client.get('/api/feed/reviews/following/')
+
+        self.assertEqual(response.status_code, 401)
+
+    def test_following_feed_returns_latest_reviews_only_from_followed_users(self):
+        self.user.following.add(self.other_user)
+        older_log = GameLog.objects.create(
+            user=self.other_user,
+            game=self.game,
+            review='Older review',
+        )
+        newer_log = GameLog.objects.create(
+            user=self.other_user,
+            game=self.other_game,
+            review='Newer review',
+        )
+        outsider = get_user_model().objects.create_user(
+            username='outsider',
+            password='test-password',
+        )
+        GameLog.objects.create(
+            user=outsider,
+            game=Game.objects.create(
+                external_id=300,
+                slug='third-game',
+                title='Third game',
+            ),
+            review='Not followed',
+        )
+        GameLog.objects.filter(pk=older_log.pk).update(
+            created_at=timezone.now() - timedelta(days=1)
+        )
+        self.client.force_authenticate(user=self.user)
+
+        response = self.client.get('/api/feed/reviews/following/')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            [item['id'] for item in response.json()['results']],
+            [newer_log.id, older_log.id],
+        )
+
+    def test_following_feed_shows_new_reviews_on_the_next_request(self):
+        self.user.following.add(self.other_user)
+        self.client.force_authenticate(user=self.user)
+        empty_response = self.client.get('/api/feed/reviews/following/')
+        self.assertEqual(empty_response.json()['results'], [])
+
+        log = GameLog.objects.create(user=self.other_user, game=self.game)
+        response = self.client.get('/api/feed/reviews/following/')
+
+        self.assertEqual(
+            [item['id'] for item in response.json()['results']],
+            [log.id],
+        )
 
     def test_feed_games_ranks_recently_discussed_games(self):
         GameLog.objects.create(user=self.user, game=self.game)

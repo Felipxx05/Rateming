@@ -149,7 +149,7 @@ class GameSlugDetailView(APIView):
             )
         }
     )
-    def get(self, request, slug):
-        data = fetch_rawg(f'games/{slug}')
-        save_rawg_game({**data, 'slug': data.get('slug') or slug})
+    def get(self, request, game_slug):
+        data = fetch_rawg(f'games/{game_slug}')
+        save_rawg_game({**data, 'slug': data.get('slug') or game_slug})
         return Response(data)

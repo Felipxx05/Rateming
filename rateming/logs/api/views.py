@@ -163,8 +163,11 @@ class FeedReviewListView(FeedCacheMixin, generics.ListAPIView):
     pagination_class = FeedPagination
 
     def get_queryset(self):
-        sort = self.request.query_params.get('sort', 'latest')
-        queryset = GameLog.objects.select_related('user', 'game').annotate(
+        week_ago = timezone.now() - timedelta(days=7)
+        sort = self.request.query_params.get('sort', 'popular')
+        queryset = GameLog.objects.filter(
+            created_at__gte=week_ago,
+        ).select_related('user', 'game').annotate(
             likes_count=Count('likes', distinct=True)
         )
 
@@ -176,6 +179,19 @@ class FeedReviewListView(FeedCacheMixin, generics.ListAPIView):
         raise ValidationError({
             'sort': 'Choose either "latest" or "popular".'
         })
+
+
+class FollowingReviewListView(generics.ListAPIView):
+    permission_classes = [IsAuthenticated]
+    serializer_class = GameLogReadSerializer
+    pagination_class = FeedPagination
+
+    def get_queryset(self):
+        return GameLog.objects.filter(
+            user__in=self.request.user.following.all(),
+        ).select_related('user', 'game').annotate(
+            likes_count=Count('likes', distinct=True)
+        ).order_by('-created_at', '-id')
 
 
 class FeedGameListView(FeedCacheMixin, generics.ListAPIView):
