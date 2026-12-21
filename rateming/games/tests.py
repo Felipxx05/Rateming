@@ -127,3 +127,19 @@ class GameAPITests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(Game.objects.count(), 1)
         self.assertEqual(Game.objects.get(external_id=42).title, 'Updated title')
+
+    @patch('games.api.views.fetch_rawg')
+    def test_detail_by_slug_fetches_and_caches_game(self, fetch_rawg):
+        fetch_rawg.return_value = {
+            'id': 42,
+            'name': 'Example Game',
+        }
+
+        response = self.client.get('/api/games/slug/example-game/')
+
+        self.assertEqual(response.status_code, 200)
+        fetch_rawg.assert_called_once_with('games/example-game')
+        self.assertEqual(
+            Game.objects.get(external_id=42).slug,
+            'example-game',
+        )

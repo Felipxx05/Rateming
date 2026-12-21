@@ -20,25 +20,30 @@ def save_rawg_game(data):
     if not isinstance(platforms, list):
         platforms = []
 
+    defaults = {
+        'title': title,
+        'background_image': data.get('background_image') or '',
+        'released': parse_date(data.get('released') or ''),
+        'metacritic': metacritic,
+        'genres': [
+            item['name']
+            for item in genres
+            if isinstance(item, dict) and isinstance(item.get('name'), str)
+        ],
+        'platforms': [
+            item['platform']['name']
+            for item in platforms
+            if isinstance(item, dict)
+            and isinstance(item.get('platform'), dict)
+            and isinstance(item['platform'].get('name'), str)
+        ],
+    }
+    slug = data.get('slug')
+    if isinstance(slug, str) and slug:
+        defaults['slug'] = slug
+
     game, _ = Game.objects.update_or_create(
         external_id=game_id,
-        defaults={
-            'title': title,
-            'background_image': data.get('background_image') or '',
-            'released': parse_date(data.get('released') or ''),
-            'metacritic': metacritic,
-            'genres': [
-                item['name']
-                for item in genres
-                if isinstance(item, dict) and isinstance(item.get('name'), str)
-            ],
-            'platforms': [
-                item['platform']['name']
-                for item in platforms
-                if isinstance(item, dict)
-                and isinstance(item.get('platform'), dict)
-                and isinstance(item['platform'].get('name'), str)
-            ],
-        },
+        defaults=defaults,
     )
     return game

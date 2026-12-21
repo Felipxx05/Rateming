@@ -131,3 +131,25 @@ class GameDetailView(APIView):
         data = fetch_rawg(f'games/{external_id}')
         save_rawg_game(data)
         return Response(data)
+
+
+class GameSlugDetailView(APIView):
+    @swagger_auto_schema(
+        responses={
+            200: openapi.Response(
+                'Game details returned by RAWG.',
+                examples={
+                    'application/json': {
+                        'id': 12345,
+                        'slug': 'example-game',
+                        'name': 'Example Game',
+                        'description': 'Game description from RAWG.',
+                    }
+                },
+            )
+        }
+    )
+    def get(self, request, slug):
+        data = fetch_rawg(f'games/{slug}')
+        save_rawg_game({**data, 'slug': data.get('slug') or slug})
+        return Response(data)
