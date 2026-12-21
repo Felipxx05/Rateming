@@ -57,9 +57,14 @@ class GameLogAPITests(TestCase):
             username='another-gamer',
             password='test-password',
         )
-        self.game = Game.objects.create(external_id=100, title='Example game')
+        self.game = Game.objects.create(
+            external_id=100,
+            slug='example-game',
+            title='Example game',
+        )
         self.other_game = Game.objects.create(
             external_id=200,
+            slug='another-game',
             title='Another game',
         )
 
@@ -119,10 +124,39 @@ class GameLogAPITests(TestCase):
         )
         GameLog.objects.create(user=self.other_user, game=self.other_game)
 
-        response = self.client.get(f'/api/games/{self.game.external_id}/logs/')
+        response = self.client.get(f'/api/games/{self.game.slug}/logs/')
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual([item['id'] for item in response.json()], [matching_log.id])
+        self.assertEqual(response.json()[0]['game']['slug'], self.game.slug)
+        old_id_route_response = self.client.get(
+            f'/api/games/{self.game.external_id}/logs/'
+        )
+        self.assertEqual(old_id_route_response.status_code, 404)
+
+    def test_user_game_log_detail_returns_review_by_username_and_game_slug(self):
+        log = GameLog.objects.create(
+            user=self.user,
+            game=self.game,
+            review='A great game',
+        )
+
+        response = self.client.get(
+            f'/api/user/{self.user.username}/{self.game.slug}/log/'
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['id'], log.id)
+        self.assertEqual(response.json()['user'], self.user.username)
+        self.assertEqual(response.json()['game']['slug'], self.game.slug)
+        self.assertEqual(response.json()['review'], 'A great game')
+
+    def test_user_game_log_detail_returns_404_for_missing_review(self):
+        response = self.client.get(
+            f'/api/user/{self.user.username}/{self.game.slug}/log/'
+        )
+
+        self.assertEqual(response.status_code, 404)
 
     def test_authenticated_user_can_like_a_review_and_remove_the_like(self):
         log = GameLog.objects.create(user=self.user, game=self.game)
@@ -137,7 +171,7 @@ class GameLogAPITests(TestCase):
         self.assertEqual(repeated_like.json(), {'likes_count': 1})
         self.assertTrue(log.likes.filter(pk=self.other_user.pk).exists())
 
-        public_list = self.client.get(f'/api/games/{self.game.external_id}/logs/')
+        public_list = self.client.get(f'/api/games/{self.game.slug}/logs/')
         self.assertEqual(public_list.status_code, 200)
         self.assertEqual(public_list.json()[0]['user'], self.user.username)
         self.assertEqual(public_list.json()[0]['likes_count'], 1)

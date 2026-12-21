@@ -107,13 +107,33 @@ class GameGameLogListView(generics.ListAPIView):
     def get_queryset(self):
         game = get_object_or_404(
             Game,
-            external_id=self.kwargs['external_id'],
+            slug=self.kwargs['game_slug'],
         )
         return GameLog.objects.filter(
             game=game
         ).select_related('user', 'game').annotate(
             likes_count=Count('likes', distinct=True)
         )
+
+
+class UserGameLogDetailView(APIView):
+    permission_classes = [AllowAny]
+
+    @swagger_auto_schema(
+        responses={200: GameLogReadSerializer},
+        operation_description=(
+            'Return a specific user\'s review for a game identified by slug.'
+        ),
+    )
+    def get(self, request, username, game_slug):
+        game_log = get_object_or_404(
+            GameLog.objects.select_related('user', 'game').annotate(
+                likes_count=Count('likes', distinct=True)
+            ),
+            user__username=username,
+            game__slug=game_slug,
+        )
+        return Response(GameLogReadSerializer(game_log).data)
 
 
 class FeedCacheMixin:

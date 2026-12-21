@@ -135,7 +135,7 @@ class GameAPITests(TestCase):
             'name': 'Example Game',
         }
 
-        response = self.client.get('/api/games/slug/example-game/')
+        response = self.client.get('/api/games/example-game/')
 
         self.assertEqual(response.status_code, 200)
         fetch_rawg.assert_called_once_with('games/example-game')

@@ -7,7 +7,7 @@ from logs.models import GameLog
 class GameSummarySerializer(serializers.ModelSerializer):
     class Meta:
         model = Game
-        fields = ['external_id', 'title', 'background_image']
+        fields = ['external_id', 'slug', 'title', 'background_image']
 
 
 class GameLogReadSerializer(serializers.ModelSerializer):
@@ -43,6 +43,7 @@ class FeedGameSerializer(serializers.ModelSerializer):
         model = Game
         fields = [
             'external_id',
+            'slug',
             'title',
             'background_image',
             'review_count',
