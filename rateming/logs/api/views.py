@@ -93,7 +93,8 @@ class UserGameLogListView(generics.ListAPIView):
         queryset = GameLog.objects.filter(
             user=user
         ).select_related('user', 'game').annotate(
-            likes_count=Count('likes', distinct=True)
+            likes_count=Count('likes', distinct=True),
+            comments_count=Count('comments', distinct=True),
         )
         log_status = self.request.query_params.get('status')
 
@@ -119,7 +120,8 @@ class GameGameLogListView(generics.ListAPIView):
         return GameLog.objects.filter(
             game=game
         ).select_related('user', 'game').annotate(
-            likes_count=Count('likes', distinct=True)
+            likes_count=Count('likes', distinct=True),
+            comments_count=Count('comments', distinct=True),
         )
 
 
@@ -135,7 +137,8 @@ class UserGameLogDetailView(APIView):
     def get(self, request, username, game_slug):
         game_log = get_object_or_404(
             GameLog.objects.select_related('user', 'game').annotate(
-                likes_count=Count('likes', distinct=True)
+                likes_count=Count('likes', distinct=True),
+                comments_count=Count('comments', distinct=True),
             ),
             user__username=username,
             game__slug=game_slug,
@@ -175,7 +178,8 @@ class FeedReviewListView(FeedCacheMixin, generics.ListAPIView):
         queryset = GameLog.objects.filter(
             created_at__gte=week_ago,
         ).select_related('user', 'game').annotate(
-            likes_count=Count('likes', distinct=True)
+            likes_count=Count('likes', distinct=True),
+            comments_count=Count('comments', distinct=True),
         )
 
         if sort == 'latest':
@@ -197,7 +201,8 @@ class FollowingReviewListView(generics.ListAPIView):
         return GameLog.objects.filter(
             user__in=self.request.user.following.all(),
         ).select_related('user', 'game').annotate(
-            likes_count=Count('likes', distinct=True)
+            likes_count=Count('likes', distinct=True),
+            comments_count=Count('comments', distinct=True),
         ).order_by('-created_at', '-id')
 
 

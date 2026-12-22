@@ -140,6 +140,16 @@ class GameLogAPITests(TestCase):
             game=self.game,
             review='A great game',
         )
+        Comment.objects.create(
+            game_log=log,
+            user=self.other_user,
+            content='First comment',
+        )
+        Comment.objects.create(
+            game_log=log,
+            user=self.user,
+            content='Second comment',
+        )
 
         response = self.client.get(
             f'/api/user/{self.user.username}/{self.game.slug}/log/'
@@ -150,6 +160,7 @@ class GameLogAPITests(TestCase):
         self.assertEqual(response.json()['user'], self.user.username)
         self.assertEqual(response.json()['game']['slug'], self.game.slug)
         self.assertEqual(response.json()['review'], 'A great game')
+        self.assertEqual(response.json()['comments_count'], 2)
 
     def test_user_game_log_detail_returns_404_for_missing_review(self):
         response = self.client.get(

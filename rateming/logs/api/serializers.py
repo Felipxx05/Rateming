@@ -14,6 +14,7 @@ class GameLogReadSerializer(serializers.ModelSerializer):
     game = GameSummarySerializer(read_only=True)
     user = serializers.SlugRelatedField(read_only=True, slug_field='username')
     likes_count = serializers.SerializerMethodField()
+    comments_count = serializers.SerializerMethodField()
 
     class Meta:
         model = GameLog
@@ -25,6 +26,7 @@ class GameLogReadSerializer(serializers.ModelSerializer):
             'rating',
             'review',
             'likes_count',
+            'comments_count',
             'created_at',
             'updated_at',
         ]
@@ -33,6 +35,11 @@ class GameLogReadSerializer(serializers.ModelSerializer):
         if hasattr(obj, 'likes_count'):
             return obj.likes_count
         return obj.likes.count()
+
+    def get_comments_count(self, obj):
+        if hasattr(obj, 'comments_count'):
+            return obj.comments_count
+        return obj.comments.count()
 
 
 class FeedGameSerializer(serializers.ModelSerializer):
