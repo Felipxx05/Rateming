@@ -1,6 +1,6 @@
 from rest_framework import generics, status
 from rest_framework.views import APIView
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from django.shortcuts import get_object_or_404
 from drf_yasg import openapi
@@ -8,6 +8,7 @@ from drf_yasg.utils import swagger_auto_schema
 from users.models import User
 from users.api.serializers import (
     UserRegisterSerializer,
+    UserProfileSerializer,
     UserSerializer,
     UserSummarySerializer,
     UserUpdateSerializer,
@@ -102,12 +103,12 @@ class UserView(APIView):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 class UserDetailView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [AllowAny]
 
-    @swagger_auto_schema(responses={200: UserSerializer})
+    @swagger_auto_schema(responses={200: UserProfileSerializer})
     def get(self, request, username):
         user = get_object_or_404(User, username=username)
-        serializer = UserSerializer(user)
+        serializer = UserProfileSerializer(user)
         return Response(serializer.data)
 
 

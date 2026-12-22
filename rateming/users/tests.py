@@ -11,10 +11,12 @@ class UserApiTests(APITestCase):
             username='profile',
             password='password',
             bio='User profile',
+            email='profile@example.com',
         )
         self.client.force_authenticate(user=self.viewer)
 
     def test_retrieves_the_requested_user(self):
+        self.client.force_authenticate(user=None)
         response = self.client.get(
             reverse('user-detail', kwargs={'username': self.profile.username})
         )
@@ -24,6 +26,7 @@ class UserApiTests(APITestCase):
         self.assertEqual(response.data['bio'], 'User profile')
         self.assertEqual(response.data['followers_count'], 0)
         self.assertEqual(response.data['following_count'], 0)
+        self.assertNotIn('email', response.data)
 
     def test_returns_not_found_for_unknown_user(self):
         response = self.client.get(
