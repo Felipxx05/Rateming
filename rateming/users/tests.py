@@ -79,6 +79,31 @@ class UserApiTests(APITestCase):
         )
         self.assertEqual(response.data['followers_count'], 1)
 
+    def test_lists_users_followed_by_authenticated_user(self):
+        another_profile = User.objects.create_user(
+            username='another-profile',
+            password='password',
+            email='private@example.com',
+        )
+        self.viewer.following.add(self.profile, another_profile)
+
+        response = self.client.get(reverse('user-following'))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            [user['username'] for user in response.data],
+            ['another-profile', 'profile'],
+        )
+        self.assertIsNone(response.data[0]['bio'])
+        self.assertNotIn('email', response.data[0])
+
+    def test_following_list_requires_authentication(self):
+        self.client.force_authenticate(user=None)
+
+        response = self.client.get(reverse('user-following'))
+
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
     def test_following_is_one_way_and_duplicate_follow_is_idempotent(self):
         url = reverse('user-follow', kwargs={'username': self.profile.username})
 

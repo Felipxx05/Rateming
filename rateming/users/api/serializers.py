@@ -40,6 +40,13 @@ class UserSerializer(serializers.ModelSerializer):
             'following_count',
         ]
         
+
+class UserSummarySerializer(serializers.ModelSerializer):
+    class Meta:
+        model = User
+        fields = ['id', 'username', 'bio', 'avatar']
+
+
 class UserUpdateSerializer(serializers.ModelSerializer):
     class Meta:
         model = User

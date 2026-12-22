@@ -3,11 +3,22 @@ from rest_framework_simplejwt.views import (
     TokenObtainPairView,
     TokenRefreshView,
 )
-from users.api.views import UserRegister, UserView, UserDetailView, UserFollowView
+from users.api.views import (
+    FollowingUserListView,
+    UserDetailView,
+    UserFollowView,
+    UserRegister,
+    UserView,
+)
 
 urlpatterns = [
     path('auth/register/', UserRegister.as_view()),
     path('auth/user/', UserView.as_view()),
+    path(
+        'auth/user/following/',
+        FollowingUserListView.as_view(),
+        name='user-following',
+    ),
     path('user/<str:username>/', UserDetailView.as_view(), name='user-detail'),
     path(
         'user/<str:username>/follow/',

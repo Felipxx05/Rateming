@@ -1,4 +1,4 @@
-from rest_framework import status
+from rest_framework import generics, status
 from rest_framework.views import APIView
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -6,7 +6,12 @@ from django.shortcuts import get_object_or_404
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
 from users.models import User
-from users.api.serializers import UserRegisterSerializer, UserSerializer, UserUpdateSerializer
+from users.api.serializers import (
+    UserRegisterSerializer,
+    UserSerializer,
+    UserSummarySerializer,
+    UserUpdateSerializer,
+)
 
 USER_REGISTER_REQUEST = openapi.Schema(
     type=openapi.TYPE_OBJECT,
@@ -104,6 +109,15 @@ class UserDetailView(APIView):
         user = get_object_or_404(User, username=username)
         serializer = UserSerializer(user)
         return Response(serializer.data)
+
+
+class FollowingUserListView(generics.ListAPIView):
+    permission_classes = [IsAuthenticated]
+    serializer_class = UserSummarySerializer
+
+    def get_queryset(self):
+        return self.request.user.following.all().order_by('username')
+
 
 class UserFollowView(APIView):
     permission_classes = [IsAuthenticated]
