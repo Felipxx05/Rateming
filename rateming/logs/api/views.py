@@ -11,7 +11,13 @@ from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import generics, status
 from rest_framework.exceptions import PermissionDenied, ValidationError
-from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.permissions import (
+    SAFE_METHODS,
+    AllowAny,
+    BasePermission,
+    IsAuthenticated,
+    IsAuthenticatedOrReadOnly,
+)
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -19,11 +25,12 @@ from games.models import Game
 from logs.api.pagination import FeedPagination
 from logs.api.serializers import (
     FeedGameSerializer,
+    CommentSerializer,
     GameLogReadSerializer,
     GameLogWriteSerializer,
 )
 from logs.feed_cache import FEED_CACHE_TIMEOUT, FEED_CACHE_VERSION_KEY
-from logs.models import GameLog
+from logs.models import Comment, GameLog
 from users.models import User
 
 GAME_LOG_CREATE_REQUEST = openapi.Schema(
@@ -307,3 +314,32 @@ class GameLogLikeView(APIView):
         game_log = get_object_or_404(GameLog, pk=log_id)
         game_log.likes.remove(request.user)
         return Response({'likes_count': game_log.likes.count()})
+
+
+class CommentListCreateView(generics.ListCreateAPIView):
+    permission_classes = [IsAuthenticatedOrReadOnly]
+    serializer_class = CommentSerializer
+
+    def get_game_log(self):
+        return get_object_or_404(GameLog, pk=self.kwargs['log_id'])
+
+    def get_queryset(self):
+        game_log = self.get_game_log()
+        return Comment.objects.filter(
+            game_log=game_log,
+        ).select_related('user')
+
+    def perform_create(self, serializer):
+        serializer.save(game_log=self.get_game_log(), user=self.request.user)
+
+
+class IsCommentOwnerOrReadOnly(BasePermission):
+    def has_object_permission(self, request, view, obj):
+        return request.method in SAFE_METHODS or obj.user_id == request.user.id
+
+
+class CommentDetailView(generics.RetrieveUpdateDestroyAPIView):
+    permission_classes = [IsAuthenticatedOrReadOnly, IsCommentOwnerOrReadOnly]
+    serializer_class = CommentSerializer
+    queryset = Comment.objects.select_related('user', 'game_log')
+    lookup_url_kwarg = 'comment_id'

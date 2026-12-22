@@ -1,7 +1,7 @@
 from rest_framework import serializers
 
 from games.models import Game
-from logs.models import GameLog
+from logs.models import Comment, GameLog
 
 
 class GameSummarySerializer(serializers.ModelSerializer):
@@ -68,3 +68,12 @@ class GameLogWriteSerializer(serializers.ModelSerializer):
                 'You cannot change the video game for an existing review.'
             )
         return game
+
+
+class CommentSerializer(serializers.ModelSerializer):
+    user = serializers.SlugRelatedField(read_only=True, slug_field='username')
+
+    class Meta:
+        model = Comment
+        fields = ['id', 'user', 'content', 'created_at', 'updated_at']
+        read_only_fields = ['id', 'user', 'created_at', 'updated_at']

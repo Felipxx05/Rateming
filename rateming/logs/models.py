@@ -52,4 +52,26 @@ class GameLog(models.Model):
 
     def __str__(self):
         return f'{self.user} - {self.game} ({self.get_status_display()})'
+
+
+class Comment(models.Model):
+    game_log = models.ForeignKey(
+        GameLog,
+        on_delete=models.CASCADE,
+        related_name='comments',
+    )
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='game_log_comments',
+    )
+    content = models.TextField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['created_at', 'id']
+
+    def __str__(self):
+        return f'Comment by {self.user} on review {self.game_log_id}'
     

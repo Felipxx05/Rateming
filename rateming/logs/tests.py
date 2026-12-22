@@ -10,7 +10,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from games.models import Game
-from logs.models import GameLog
+from logs.models import Comment, GameLog
 from logs.tasks import refresh_feed_cache
 
 
@@ -187,6 +187,93 @@ class GameLogAPITests(TestCase):
 
         self.assertEqual(response.status_code, 401)
         self.assertEqual(log.likes.count(), 0)
+
+    def test_comments_are_public_and_authenticated_users_can_create_them(self):
+        log = GameLog.objects.create(user=self.user, game=self.game)
+        comments_url = f'/api/logs/{log.id}/comments/'
+
+        empty_response = self.client.get(comments_url)
+        self.assertEqual(empty_response.status_code, 200)
+        self.assertEqual(empty_response.json(), [])
+
+        anonymous_response = self.client.post(
+            comments_url,
+            {'content': 'A thoughtful comment'},
+        )
+        self.assertEqual(anonymous_response.status_code, 401)
+
+        self.client.force_authenticate(user=self.other_user)
+        create_response = self.client.post(
+            comments_url,
+            {'content': 'A thoughtful comment'},
+        )
+
+        self.assertEqual(create_response.status_code, 201)
+        self.assertEqual(create_response.json()['user'], self.other_user.username)
+        self.assertEqual(create_response.json()['content'], 'A thoughtful comment')
+        self.assertEqual(Comment.objects.get().game_log, log)
+
+    def test_comment_author_can_update_and_delete_comment(self):
+        log = GameLog.objects.create(user=self.user, game=self.game)
+        comment = Comment.objects.create(
+            game_log=log,
+            user=self.user,
+            content='Original comment',
+        )
+        comment_url = f'/api/comments/{comment.id}/'
+        self.client.force_authenticate(user=self.user)
+
+        update_response = self.client.patch(
+            comment_url,
+            {'content': 'Edited comment'},
+        )
+
+        self.assertEqual(update_response.status_code, 200)
+        self.assertEqual(update_response.json()['content'], 'Edited comment')
+
+        delete_response = self.client.delete(comment_url)
+
+        self.assertEqual(delete_response.status_code, 204)
+        self.assertFalse(Comment.objects.filter(pk=comment.id).exists())
+
+    def test_users_cannot_update_or_delete_another_users_comment(self):
+        log = GameLog.objects.create(user=self.user, game=self.game)
+        comment = Comment.objects.create(
+            game_log=log,
+            user=self.user,
+            content='Original comment',
+        )
+        self.client.force_authenticate(user=self.other_user)
+
+        update_response = self.client.patch(
+            f'/api/comments/{comment.id}/',
+            {'content': 'Changed by someone else'},
+        )
+        delete_response = self.client.delete(f'/api/comments/{comment.id}/')
+
+        self.assertEqual(update_response.status_code, 403)
+        self.assertEqual(delete_response.status_code, 403)
+        comment.refresh_from_db()
+        self.assertEqual(comment.content, 'Original comment')
+        self.assertTrue(Comment.objects.filter(pk=comment.id).exists())
+
+    def test_comment_detail_is_public_but_updates_require_authentication(self):
+        log = GameLog.objects.create(user=self.user, game=self.game)
+        comment = Comment.objects.create(
+            game_log=log,
+            user=self.user,
+            content='Public comment',
+        )
+
+        get_response = self.client.get(f'/api/comments/{comment.id}/')
+        update_response = self.client.patch(
+            f'/api/comments/{comment.id}/',
+            {'content': 'Edited'},
+        )
+
+        self.assertEqual(get_response.status_code, 200)
+        self.assertEqual(get_response.json()['content'], 'Public comment')
+        self.assertEqual(update_response.status_code, 401)
 
     def test_feed_reviews_defaults_to_popular_from_the_last_week(self):
         popular_log = GameLog.objects.create(user=self.user, game=self.game)

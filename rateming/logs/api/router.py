@@ -4,6 +4,8 @@ from logs.api.views import (
     FeedGameListView,
     FeedReviewListView,
     FollowingReviewListView,
+    CommentDetailView,
+    CommentListCreateView,
     GameGameLogListView,
     GameLogCreateView,
     GameLogDetailView,
@@ -26,6 +28,16 @@ urlpatterns = [
         'logs/<int:log_id>/likes/',
         GameLogLikeView.as_view(),
         name='game-log-likes',
+    ),
+    path(
+        'logs/<int:log_id>/comments/',
+        CommentListCreateView.as_view(),
+        name='game-log-comments',
+    ),
+    path(
+        'comments/<int:comment_id>/',
+        CommentDetailView.as_view(),
+        name='comment-detail',
     ),
     path(
         'user/<str:username>/logs/',
