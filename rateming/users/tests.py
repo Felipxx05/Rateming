@@ -1,6 +1,7 @@
 from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APITestCase
+from games.models import Game
 from users.models import User
 
 
@@ -12,6 +13,11 @@ class UserApiTests(APITestCase):
             password='password',
             bio='User profile',
             email='profile@example.com',
+        )
+        self.game = Game.objects.create(
+            external_id=3498,
+            slug='grand-theft-auto-v',
+            title='Grand Theft Auto V',
         )
         self.client.force_authenticate(user=self.viewer)
 
@@ -82,15 +88,18 @@ class UserApiTests(APITestCase):
         )
         self.assertEqual(response.data['followers_count'], 1)
 
-    def test_lists_users_followed_by_authenticated_user(self):
+    def test_anyone_can_view_a_users_following_list(self):
         another_profile = User.objects.create_user(
             username='another-profile',
             password='password',
             email='private@example.com',
         )
         self.viewer.following.add(self.profile, another_profile)
+        self.client.force_authenticate(user=None)
 
-        response = self.client.get(reverse('user-following'))
+        response = self.client.get(
+            reverse('user-following', kwargs={'username': self.viewer.username})
+        )
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(
@@ -100,12 +109,94 @@ class UserApiTests(APITestCase):
         self.assertIsNone(response.data[0]['bio'])
         self.assertNotIn('email', response.data[0])
 
-    def test_following_list_requires_authentication(self):
+    def test_anyone_can_view_a_users_followers_list(self):
+        self.profile.followers.add(self.viewer)
         self.client.force_authenticate(user=None)
 
-        response = self.client.get(reverse('user-following'))
+        response = self.client.get(
+            reverse('user-followers', kwargs={'username': self.profile.username})
+        )
 
-        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            [user['username'] for user in response.data],
+            [self.viewer.username],
+        )
+
+    def test_user_can_add_and_remove_a_favorite_game(self):
+        response = self.client.post(
+            reverse('user-favorites', kwargs={'username': self.viewer.username}),
+            {'game': self.game.external_id},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data['slug'], self.game.slug)
+        self.assertTrue(self.viewer.favorite_games.filter(pk=self.game.pk).exists())
+
+        duplicate_response = self.client.post(
+            reverse('user-favorites', kwargs={'username': self.viewer.username}),
+            {'game': self.game.external_id},
+            format='json',
+        )
+        self.assertEqual(duplicate_response.status_code, status.HTTP_200_OK)
+        self.assertEqual(self.viewer.favorite_games.count(), 1)
+
+        delete_response = self.client.delete(
+            reverse(
+                'user-favorite-detail',
+                kwargs={
+                    'username': self.viewer.username,
+                    'external_id': self.game.external_id,
+                },
+            )
+        )
+        self.assertEqual(delete_response.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(self.viewer.favorite_games.filter(pk=self.game.pk).exists())
+
+    def test_users_can_view_another_users_favorite_games(self):
+        self.profile.favorite_games.add(self.game)
+        self.client.force_authenticate(user=None)
+
+        response = self.client.get(
+            reverse('user-favorites', kwargs={'username': self.profile.username})
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(response.data), 1)
+        self.assertEqual(response.data[0]['external_id'], self.game.external_id)
+        self.assertEqual(response.data[0]['slug'], self.game.slug)
+
+    def test_favorite_changes_require_authentication(self):
+        self.client.force_authenticate(user=None)
+
+        create_response = self.client.post(
+            reverse('user-favorites', kwargs={'username': self.viewer.username}),
+            {'game': self.game.external_id},
+            format='json',
+        )
+        delete_response = self.client.delete(
+            reverse(
+                'user-favorite-detail',
+                kwargs={
+                    'username': self.viewer.username,
+                    'external_id': self.game.external_id,
+                },
+            )
+        )
+
+        self.assertEqual(create_response.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertEqual(delete_response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_users_can_only_change_favorites_on_their_own_profile_url(self):
+        response = self.client.post(
+            reverse('user-favorites', kwargs={'username': self.profile.username}),
+            {'game': self.game.external_id},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertFalse(self.profile.favorite_games.exists())
 
     def test_following_is_one_way_and_duplicate_follow_is_idempotent(self):
         url = reverse('user-follow', kwargs={'username': self.profile.username})

@@ -1,4 +1,5 @@
 from rest_framework import serializers
+from games.models import Game
 from users.models import User
 
 class UserRegisterSerializer(serializers.ModelSerializer):
@@ -75,3 +76,16 @@ class UserUpdateSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
         fields = ['first_name', 'last_name', 'bio', 'avatar']
+
+
+class FavoriteGameSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Game
+        fields = ['external_id', 'slug', 'title', 'background_image']
+
+
+class FavoriteGameInputSerializer(serializers.Serializer):
+    game = serializers.SlugRelatedField(
+        slug_field='external_id',
+        queryset=Game.objects.all(),
+    )

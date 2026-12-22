@@ -11,3 +11,8 @@ class User(AbstractUser):
         related_name='followers',
         blank=True,
     )
+    favorite_games = models.ManyToManyField(
+        'games.Game',
+        related_name='favorited_by',
+        blank=True,
+    )

@@ -1,12 +1,16 @@
 from rest_framework import generics, status
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.views import APIView
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from django.shortcuts import get_object_or_404
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
+from games.models import Game
 from users.models import User
 from users.api.serializers import (
+    FavoriteGameInputSerializer,
+    FavoriteGameSerializer,
     UserRegisterSerializer,
     UserProfileSerializer,
     UserSerializer,
@@ -112,12 +116,88 @@ class UserDetailView(APIView):
         return Response(serializer.data)
 
 
-class FollowingUserListView(generics.ListAPIView):
-    permission_classes = [IsAuthenticated]
+class UserFollowingListView(generics.ListAPIView):
+    permission_classes = [AllowAny]
     serializer_class = UserSummarySerializer
 
     def get_queryset(self):
-        return self.request.user.following.all().order_by('username')
+        user = get_object_or_404(User, username=self.kwargs['username'])
+        return user.following.all().order_by('username')
+
+
+class UserFollowersListView(generics.ListAPIView):
+    permission_classes = [AllowAny]
+    serializer_class = UserSummarySerializer
+
+    def get_queryset(self):
+        user = get_object_or_404(User, username=self.kwargs['username'])
+        return user.followers.all().order_by('username')
+
+
+class UserFavoriteListView(APIView):
+    def get_permissions(self):
+        if self.request.method == 'POST':
+            return [IsAuthenticated()]
+        return [AllowAny()]
+
+    def get_user(self):
+        return get_object_or_404(User, username=self.kwargs['username'])
+
+    @swagger_auto_schema(responses={200: FavoriteGameSerializer(many=True)})
+    def get(self, request, username):
+        games = self.get_user().favorite_games.all().order_by('title')
+        return Response(FavoriteGameSerializer(games, many=True).data)
+
+    @swagger_auto_schema(
+        request_body=FavoriteGameInputSerializer,
+        responses={
+            201: FavoriteGameSerializer,
+            200: FavoriteGameSerializer,
+        },
+        operation_description=(
+            'Add a game to the authenticated user\'s favorites. The username in '
+            'the URL must match the authenticated user.'
+        ),
+    )
+    def post(self, request, username):
+        user = self.get_user()
+        if user.pk != request.user.pk:
+            raise PermissionDenied('You can only change your own favorites.')
+
+        serializer = FavoriteGameInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        game = serializer.validated_data['game']
+        already_favorite = user.favorite_games.filter(pk=game.pk).exists()
+        user.favorite_games.add(game)
+        response_status = (
+            status.HTTP_200_OK
+            if already_favorite
+            else status.HTTP_201_CREATED
+        )
+        return Response(
+            FavoriteGameSerializer(game).data,
+            status=response_status,
+        )
+
+
+class UserFavoriteDetailView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    @swagger_auto_schema(
+        responses={204: 'Favorite removed.'},
+        operation_description=(
+            'Remove a game from the authenticated user\'s favorites. The username '
+            'in the URL must match the authenticated user.'
+        ),
+    )
+    def delete(self, request, username, external_id):
+        user = get_object_or_404(User, username=username)
+        if user.pk != request.user.pk:
+            raise PermissionDenied('You can only change your own favorites.')
+
+        game = get_object_or_404(Game, external_id=external_id)
+        user.favorite_games.remove(game)
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class UserFollowView(APIView):
