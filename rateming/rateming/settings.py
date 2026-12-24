@@ -55,6 +55,7 @@ INSTALLED_APPS = [
     'users',
     'games',
     'logs',
+    'notifications',
 ]
 
 MIDDLEWARE = [

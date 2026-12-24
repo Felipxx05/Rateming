@@ -31,6 +31,7 @@ from logs.api.serializers import (
 )
 from logs.feed_cache import FEED_CACHE_TIMEOUT, FEED_CACHE_VERSION_KEY
 from logs.models import Comment, GameLog
+from notifications.models import Notification
 from users.models import User
 
 GAME_LOG_CREATE_REQUEST = openapi.Schema(
@@ -303,7 +304,15 @@ class GameLogLikeView(APIView):
     )
     def post(self, request, log_id):
         game_log = get_object_or_404(GameLog, pk=log_id)
+        already_liked = game_log.likes.filter(pk=request.user.pk).exists()
         game_log.likes.add(request.user)
+        if not already_liked and game_log.user_id != request.user.pk:
+            Notification.objects.create(
+                recipient=game_log.user,
+                actor=request.user,
+                notification_type=Notification.Type.LIKE,
+                game_log=game_log,
+            )
         return Response({'likes_count': game_log.likes.count()})
 
     @swagger_auto_schema(
@@ -335,7 +344,16 @@ class CommentListCreateView(generics.ListCreateAPIView):
         ).select_related('user')
 
     def perform_create(self, serializer):
-        serializer.save(game_log=self.get_game_log(), user=self.request.user)
+        game_log = self.get_game_log()
+        comment = serializer.save(game_log=game_log, user=self.request.user)
+        if game_log.user_id != self.request.user.pk:
+            Notification.objects.create(
+                recipient=game_log.user,
+                actor=self.request.user,
+                notification_type=Notification.Type.COMMENT,
+                game_log=game_log,
+                comment=comment,
+            )
 
 
 class IsCommentOwnerOrReadOnly(BasePermission):

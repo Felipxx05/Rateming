@@ -7,6 +7,7 @@ from django.shortcuts import get_object_or_404
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
 from games.models import Game
+from notifications.models import Notification
 from users.models import User
 from users.api.serializers import (
     FavoriteGameInputSerializer,
@@ -218,7 +219,14 @@ class UserFollowView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        already_following = request.user.following.filter(pk=user.pk).exists()
         request.user.following.add(user)
+        if not already_following:
+            Notification.objects.create(
+                recipient=user,
+                actor=request.user,
+                notification_type=Notification.Type.FOLLOW,
+            )
         return Response(status=status.HTTP_204_NO_CONTENT)
 
     @swagger_auto_schema(
