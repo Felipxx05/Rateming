@@ -40,8 +40,11 @@ GAME_LOG_CREATE_REQUEST = openapi.Schema(
     required=['game'],
     properties={
         'game': openapi.Schema(
-            type=openapi.TYPE_INTEGER,
-            description='RAWG external game ID.',
+            type=openapi.TYPE_STRING,
+            description=(
+                'Game slug or RAWG external game ID. Numeric strings and numbers '
+                'are treated as external IDs.'
+            ),
         ),
         'status': openapi.Schema(
             type=openapi.TYPE_STRING,
@@ -56,7 +59,7 @@ GAME_LOG_CREATE_REQUEST = openapi.Schema(
         'review': openapi.Schema(type=openapi.TYPE_STRING),
     },
     example={
-        'game': 3498,
+        'game': 'the-witcher-3-wild-hunt',
         'status': 'completed',
         'rating': 4.5,
         'review': 'Una gran experiencia.',

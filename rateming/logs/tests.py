@@ -98,6 +98,20 @@ class GameLogAPITests(TestCase):
         self.assertEqual(log.status, GameLog.Status.COMPLETED)
         self.assertEqual(log.review, 'Finished it')
 
+    def test_create_log_accepts_game_slug(self):
+        self.client.force_authenticate(user=self.user)
+
+        response = self.client.post(
+            '/api/logs/',
+            {'game': self.game.slug, 'review': 'Great game'},
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.json()['game']['slug'], self.game.slug)
+        self.assertTrue(
+            GameLog.objects.filter(user=self.user, game=self.game).exists()
+        )
+
     def test_completing_a_game_removes_backlog_but_keeps_played_game_entry(self):
         self.user.backlog_games.add(self.game)
         self.client.force_authenticate(user=self.user)

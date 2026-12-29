@@ -70,8 +70,33 @@ class FeedGameSerializer(serializers.ModelSerializer):
         ]
 
 
+class GameIdentifierField(serializers.SlugRelatedField):
+    def to_internal_value(self, data):
+        if isinstance(data, str) and not data.isdecimal():
+            try:
+                return self.get_queryset().get(slug=data)
+            except Game.DoesNotExist:
+                self.fail(
+                    'does_not_exist',
+                    slug_name='slug',
+                    value=data,
+                )
+
+        if isinstance(data, bool) or not isinstance(data, (int, str)):
+            self.fail('incorrect_type', data_type=type(data).__name__)
+
+        try:
+            return self.get_queryset().get(external_id=int(data))
+        except Game.DoesNotExist:
+            self.fail(
+                'does_not_exist',
+                slug_name='external_id or slug',
+                value=data,
+            )
+
+
 class GameLogWriteSerializer(serializers.ModelSerializer):
-    game = serializers.SlugRelatedField(
+    game = GameIdentifierField(
         slug_field='external_id',
         queryset=Game.objects.all(),
     )
