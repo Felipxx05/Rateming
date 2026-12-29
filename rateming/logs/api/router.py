@@ -12,6 +12,7 @@ from logs.api.views import (
     GameLogLikeView,
     UserGameLogDetailView,
     UserGameLogListView,
+    UserGamesListView,
 )
 
 urlpatterns = [
@@ -43,6 +44,11 @@ urlpatterns = [
         'user/<str:username>/logs/',
         UserGameLogListView.as_view(),
         name='user-game-logs',
+    ),
+    path(
+        'user/<str:username>/games/',
+        UserGamesListView.as_view(),
+        name='user-games',
     ),
     path(
         'user/<str:username>/<slug:game_slug>/log/',

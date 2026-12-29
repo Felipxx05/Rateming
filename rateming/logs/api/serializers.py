@@ -42,6 +42,18 @@ class GameLogReadSerializer(serializers.ModelSerializer):
         return obj.comments.count()
 
 
+class UserGameSerializer(serializers.ModelSerializer):
+    title = serializers.CharField(source='game.title', read_only=True)
+    background_image = serializers.URLField(
+        source='game.background_image',
+        read_only=True,
+    )
+
+    class Meta:
+        model = GameLog
+        fields = ['title', 'background_image', 'status', 'rating']
+
+
 class FeedGameSerializer(serializers.ModelSerializer):
     review_count = serializers.IntegerField(read_only=True)
     last_activity_at = serializers.DateTimeField(read_only=True)

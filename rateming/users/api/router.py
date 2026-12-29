@@ -4,13 +4,17 @@ from rest_framework_simplejwt.views import (
     TokenRefreshView,
 )
 from users.api.views import (
+    BacklogDetailView,
+    BacklogListView,
+    FavoriteDetailView,
+    FavoriteListView,
     UserDetailView,
-    UserFavoriteDetailView,
     UserFavoriteListView,
     UserFollowersListView,
     UserFollowView,
     UserRegister,
     UserFollowingListView,
+    UserBacklogListView,
     UserView,
 )
 
@@ -39,9 +43,21 @@ urlpatterns = [
         name='user-favorites',
     ),
     path(
-        'user/<str:username>/favorites/<int:external_id>/',
-        UserFavoriteDetailView.as_view(),
-        name='user-favorite-detail',
+        'user/<str:username>/backlog/',
+        UserBacklogListView.as_view(),
+        name='user-backlog',
+    ),
+    path('favorites/', FavoriteListView.as_view(), name='favorite-list'),
+    path(
+        'favorites/<str:game_identifier>/',
+        FavoriteDetailView.as_view(),
+        name='favorite-detail',
+    ),
+    path('backlog/', BacklogListView.as_view(), name='backlog-list'),
+    path(
+        'backlog/<str:game_identifier>/',
+        BacklogDetailView.as_view(),
+        name='backlog-detail',
     ),
     path('auth/login/', TokenObtainPairView.as_view(), name='token_obtain_pair'),
     path('auth/token/refresh/', TokenRefreshView.as_view(), name='token_refresh'),

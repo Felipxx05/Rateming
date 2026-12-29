@@ -98,6 +98,109 @@ class GameLogAPITests(TestCase):
         self.assertEqual(log.status, GameLog.Status.COMPLETED)
         self.assertEqual(log.review, 'Finished it')
 
+    def test_completing_a_game_removes_backlog_but_keeps_played_game_entry(self):
+        self.user.backlog_games.add(self.game)
+        self.client.force_authenticate(user=self.user)
+
+        response = self.client.post(
+            '/api/logs/',
+            {
+                'game': self.game.external_id,
+                'status': GameLog.Status.COMPLETED,
+                'review': 'Finished it',
+            },
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertFalse(self.user.backlog_games.filter(pk=self.game.pk).exists())
+        self.assertTrue(
+            GameLog.objects.filter(
+                user=self.user,
+                game=self.game,
+                status=GameLog.Status.COMPLETED,
+            ).exists()
+        )
+
+        backlog_response = self.client.post(
+            '/api/backlog/',
+            {'game': self.game.slug},
+        )
+        self.assertEqual(backlog_response.status_code, 201)
+        self.assertTrue(self.user.backlog_games.filter(pk=self.game.pk).exists())
+
+    def test_updating_game_to_completed_removes_it_from_backlog(self):
+        game_log = GameLog.objects.create(
+            user=self.user,
+            game=self.game,
+            status=GameLog.Status.PLAYING,
+        )
+        self.user.backlog_games.add(self.game)
+        self.client.force_authenticate(user=self.user)
+
+        response = self.client.patch(
+            f'/api/logs/{game_log.id}/',
+            {'status': GameLog.Status.COMPLETED},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(self.user.backlog_games.filter(pk=self.game.pk).exists())
+
+    def test_user_games_list_excludes_pending_and_includes_other_statuses(self):
+        statuses = [
+            GameLog.Status.PLAYING,
+            GameLog.Status.COMPLETED,
+            GameLog.Status.ABANDONED,
+            GameLog.Status.PENDING,
+        ]
+        games = [
+            self.game,
+            self.other_game,
+            Game.objects.create(
+                external_id=301,
+                slug='third-game',
+                title='Third game',
+            ),
+            Game.objects.create(
+                external_id=302,
+                slug='fourth-game',
+                title='Fourth game',
+            ),
+        ]
+        for game, game_status in zip(games, statuses):
+            GameLog.objects.create(
+                user=self.user,
+                game=game,
+                status=game_status,
+                rating=Decimal('4.5'),
+                review='Review should not be exposed in this list',
+            )
+        self.game.background_image = 'https://example.com/example-game.jpg'
+        self.game.save(update_fields=['background_image'])
+
+        response = self.client.get(f'/api/user/{self.user.username}/games/')
+
+        self.assertEqual(response.status_code, 200)
+        results_by_status = {
+            item['status']: item for item in response.json()
+        }
+        self.assertEqual(
+            set(results_by_status),
+            set(statuses[:3]),
+        )
+        for item in response.json():
+            self.assertEqual(
+                set(item),
+                {'title', 'background_image', 'status', 'rating'},
+            )
+            self.assertEqual(item['rating'], '4.5')
+
+        playing_game = results_by_status[GameLog.Status.PLAYING]
+        self.assertEqual(playing_game['title'], self.game.title)
+        self.assertEqual(
+            playing_game['background_image'],
+            'https://example.com/example-game.jpg',
+        )
+
     def test_user_logs_can_be_filtered_by_status(self):
         completed_log = GameLog.objects.create(
             user=self.user,

@@ -1,21 +1,23 @@
 from rest_framework import generics, status
-from rest_framework.exceptions import PermissionDenied
 from rest_framework.views import APIView
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from django.shortcuts import get_object_or_404
+from django.db.models import OuterRef, Subquery
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
 from games.models import Game
+from logs.models import GameLog
 from notifications.models import Notification
 from users.models import User
 from users.api.serializers import (
-    FavoriteGameInputSerializer,
     FavoriteGameSerializer,
+    GameIdentifierInputSerializer,
     UserRegisterSerializer,
     UserProfileSerializer,
     UserSerializer,
     UserSummarySerializer,
+    UserFavoriteGameSerializer,
     UserUpdateSerializer,
 )
 
@@ -136,40 +138,42 @@ class UserFollowersListView(generics.ListAPIView):
 
 
 class UserFavoriteListView(APIView):
-    def get_permissions(self):
-        if self.request.method == 'POST':
-            return [IsAuthenticated()]
-        return [AllowAny()]
-
     def get_user(self):
         return get_object_or_404(User, username=self.kwargs['username'])
 
-    @swagger_auto_schema(responses={200: FavoriteGameSerializer(many=True)})
+    @swagger_auto_schema(responses={200: UserFavoriteGameSerializer(many=True)})
     def get(self, request, username):
-        games = self.get_user().favorite_games.all().order_by('title')
-        return Response(FavoriteGameSerializer(games, many=True).data)
+        user = self.get_user()
+        user_ratings = GameLog.objects.filter(
+            user=user,
+            game_id=OuterRef('pk'),
+        ).values('rating')[:1]
+        games = user.favorite_games.annotate(
+            user_rating=Subquery(user_ratings),
+        ).order_by('title')
+        return Response(UserFavoriteGameSerializer(games, many=True).data)
+
+
+class FavoriteListView(APIView):
+    permission_classes = [IsAuthenticated]
 
     @swagger_auto_schema(
-        request_body=FavoriteGameInputSerializer,
+        request_body=GameIdentifierInputSerializer,
         responses={
             201: FavoriteGameSerializer,
             200: FavoriteGameSerializer,
         },
         operation_description=(
-            'Add a game to the authenticated user\'s favorites. The username in '
-            'the URL must match the authenticated user.'
+            'Add a game to the authenticated user\'s favorites using its slug or '
+            'external ID.'
         ),
     )
-    def post(self, request, username):
-        user = self.get_user()
-        if user.pk != request.user.pk:
-            raise PermissionDenied('You can only change your own favorites.')
-
-        serializer = FavoriteGameInputSerializer(data=request.data)
+    def post(self, request):
+        serializer = GameIdentifierInputSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         game = serializer.validated_data['game']
-        already_favorite = user.favorite_games.filter(pk=game.pk).exists()
-        user.favorite_games.add(game)
+        already_favorite = request.user.favorite_games.filter(pk=game.pk).exists()
+        request.user.favorite_games.add(game)
         response_status = (
             status.HTTP_200_OK
             if already_favorite
@@ -181,23 +185,82 @@ class UserFavoriteListView(APIView):
         )
 
 
-class UserFavoriteDetailView(APIView):
+class FavoriteDetailView(APIView):
     permission_classes = [IsAuthenticated]
 
     @swagger_auto_schema(
         responses={204: 'Favorite removed.'},
         operation_description=(
-            'Remove a game from the authenticated user\'s favorites. The username '
-            'in the URL must match the authenticated user.'
+            'Remove a game from the authenticated user\'s favorites using its '
+            'slug or external ID.'
         ),
     )
-    def delete(self, request, username, external_id):
-        user = get_object_or_404(User, username=username)
-        if user.pk != request.user.pk:
-            raise PermissionDenied('You can only change your own favorites.')
+    def delete(self, request, game_identifier):
+        if game_identifier.isdecimal():
+            game = get_object_or_404(Game, external_id=int(game_identifier))
+        else:
+            game = get_object_or_404(Game, slug=game_identifier)
+        request.user.favorite_games.remove(game)
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
-        game = get_object_or_404(Game, external_id=external_id)
-        user.favorite_games.remove(game)
+
+class UserBacklogListView(APIView):
+    permission_classes = [AllowAny]
+
+    @swagger_auto_schema(responses={200: FavoriteGameSerializer(many=True)})
+    def get(self, request, username):
+        user = get_object_or_404(User, username=username)
+        games = user.backlog_games.all().order_by('title')
+        return Response(FavoriteGameSerializer(games, many=True).data)
+
+
+class BacklogListView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    @swagger_auto_schema(
+        request_body=GameIdentifierInputSerializer,
+        responses={
+            201: FavoriteGameSerializer,
+            200: FavoriteGameSerializer,
+        },
+        operation_description=(
+            'Add a game to the authenticated user\'s backlog using its slug or '
+            'external ID. A game can be added even if it has already been played.'
+        ),
+    )
+    def post(self, request):
+        serializer = GameIdentifierInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        game = serializer.validated_data['game']
+        already_in_backlog = request.user.backlog_games.filter(pk=game.pk).exists()
+        request.user.backlog_games.add(game)
+        response_status = (
+            status.HTTP_200_OK
+            if already_in_backlog
+            else status.HTTP_201_CREATED
+        )
+        return Response(
+            FavoriteGameSerializer(game).data,
+            status=response_status,
+        )
+
+
+class BacklogDetailView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    @swagger_auto_schema(
+        responses={204: 'Game removed from backlog.'},
+        operation_description=(
+            'Remove a game from the authenticated user\'s backlog using its slug '
+            'or external ID.'
+        ),
+    )
+    def delete(self, request, game_identifier):
+        if game_identifier.isdecimal():
+            game = get_object_or_404(Game, external_id=int(game_identifier))
+        else:
+            game = get_object_or_404(Game, slug=game_identifier)
+        request.user.backlog_games.remove(game)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 

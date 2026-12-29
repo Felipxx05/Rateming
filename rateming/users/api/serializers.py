@@ -84,8 +84,31 @@ class FavoriteGameSerializer(serializers.ModelSerializer):
         fields = ['external_id', 'slug', 'title', 'background_image']
 
 
-class FavoriteGameInputSerializer(serializers.Serializer):
-    game = serializers.SlugRelatedField(
-        slug_field='external_id',
-        queryset=Game.objects.all(),
+class UserFavoriteGameSerializer(FavoriteGameSerializer):
+    rating = serializers.DecimalField(
+        source='user_rating',
+        max_digits=2,
+        decimal_places=1,
+        read_only=True,
+        allow_null=True,
     )
+
+    class Meta(FavoriteGameSerializer.Meta):
+        fields = FavoriteGameSerializer.Meta.fields + ['rating']
+
+
+class GameIdentifierInputSerializer(serializers.Serializer):
+    game = serializers.CharField()
+
+    def validate_game(self, value):
+        game_query = Game.objects.all()
+        if value.isdecimal():
+            game = game_query.filter(external_id=int(value)).first()
+        else:
+            game = game_query.filter(slug=value).first()
+
+        if game is None:
+            raise serializers.ValidationError(
+                'Game must be an existing game slug or external ID.'
+            )
+        return game

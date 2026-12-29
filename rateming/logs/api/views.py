@@ -28,6 +28,7 @@ from logs.api.serializers import (
     CommentSerializer,
     GameLogReadSerializer,
     GameLogWriteSerializer,
+    UserGameSerializer,
 )
 from logs.feed_cache import FEED_CACHE_TIMEOUT, FEED_CACHE_VERSION_KEY
 from logs.models import Comment, GameLog
@@ -107,6 +108,22 @@ class UserGameLogListView(generics.ListAPIView):
             queryset = queryset.filter(status=log_status)
 
         return queryset
+
+
+class UserGamesListView(generics.ListAPIView):
+    permission_classes = [AllowAny]
+    serializer_class = UserGameSerializer
+
+    def get_queryset(self):
+        user = get_object_or_404(User, username=self.kwargs['username'])
+        return GameLog.objects.filter(
+            user=user,
+            status__in=[
+                GameLog.Status.PLAYING,
+                GameLog.Status.COMPLETED,
+                GameLog.Status.ABANDONED,
+            ],
+        ).select_related('game')
 
 
 class GameGameLogListView(generics.ListAPIView):
@@ -251,6 +268,8 @@ class GameLogCreateView(APIView):
             game=game,
             defaults=data,
         )
+        if game_log.status == GameLog.Status.COMPLETED:
+            request.user.backlog_games.remove(game)
         response_serializer = GameLogReadSerializer(game_log)
         response_status = status.HTTP_201_CREATED if created else status.HTTP_200_OK
         return Response(response_serializer.data, status=response_status)
@@ -282,6 +301,8 @@ class GameLogDetailView(APIView):
         )
         serializer.is_valid(raise_exception=True)
         game_log = serializer.save()
+        if game_log.status == GameLog.Status.COMPLETED:
+            request.user.backlog_games.remove(game_log.game)
         return Response(GameLogReadSerializer(game_log).data)
 
     def delete(self, request, log_id):

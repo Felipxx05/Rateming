@@ -16,3 +16,8 @@ class User(AbstractUser):
         related_name='favorited_by',
         blank=True,
     )
+    backlog_games = models.ManyToManyField(
+        'games.Game',
+        related_name='backlogged_by',
+        blank=True,
+    )

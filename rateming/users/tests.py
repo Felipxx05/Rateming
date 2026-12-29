@@ -2,6 +2,7 @@ from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APITestCase
 from games.models import Game
+from logs.models import GameLog
 from users.models import User
 
 
@@ -125,8 +126,8 @@ class UserApiTests(APITestCase):
 
     def test_user_can_add_and_remove_a_favorite_game(self):
         response = self.client.post(
-            reverse('user-favorites', kwargs={'username': self.viewer.username}),
-            {'game': self.game.external_id},
+            reverse('favorite-list'),
+            {'game': self.game.slug},
             format='json',
         )
 
@@ -135,7 +136,7 @@ class UserApiTests(APITestCase):
         self.assertTrue(self.viewer.favorite_games.filter(pk=self.game.pk).exists())
 
         duplicate_response = self.client.post(
-            reverse('user-favorites', kwargs={'username': self.viewer.username}),
+            reverse('favorite-list'),
             {'game': self.game.external_id},
             format='json',
         )
@@ -144,18 +145,34 @@ class UserApiTests(APITestCase):
 
         delete_response = self.client.delete(
             reverse(
-                'user-favorite-detail',
-                kwargs={
-                    'username': self.viewer.username,
-                    'external_id': self.game.external_id,
-                },
+                'favorite-detail',
+                kwargs={'game_identifier': self.game.slug},
             )
         )
         self.assertEqual(delete_response.status_code, status.HTTP_204_NO_CONTENT)
         self.assertFalse(self.viewer.favorite_games.filter(pk=self.game.pk).exists())
 
+        self.viewer.favorite_games.add(self.game)
+        delete_by_id_response = self.client.delete(
+            reverse(
+                'favorite-detail',
+                kwargs={'game_identifier': self.game.external_id},
+            )
+        )
+        self.assertEqual(
+            delete_by_id_response.status_code,
+            status.HTTP_204_NO_CONTENT,
+        )
+        self.assertFalse(self.viewer.favorite_games.filter(pk=self.game.pk).exists())
+
     def test_users_can_view_another_users_favorite_games(self):
         self.profile.favorite_games.add(self.game)
+        GameLog.objects.create(
+            user=self.profile,
+            game=self.game,
+            rating='4.5',
+            review='My review should not be needed to show the rating.',
+        )
         self.client.force_authenticate(user=None)
 
         response = self.client.get(
@@ -166,37 +183,109 @@ class UserApiTests(APITestCase):
         self.assertEqual(len(response.data), 1)
         self.assertEqual(response.data[0]['external_id'], self.game.external_id)
         self.assertEqual(response.data[0]['slug'], self.game.slug)
+        self.assertEqual(response.data[0]['rating'], '4.5')
 
-    def test_favorite_changes_require_authentication(self):
+    def test_favorite_without_game_log_has_null_rating(self):
+        self.profile.favorite_games.add(self.game)
+        self.client.force_authenticate(user=None)
+
+        response = self.client.get(
+            reverse('user-favorites', kwargs={'username': self.profile.username})
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertIsNone(response.data[0]['rating'])
+
+    def test_favorite_creation_and_removal_require_authentication(self):
         self.client.force_authenticate(user=None)
 
         create_response = self.client.post(
-            reverse('user-favorites', kwargs={'username': self.viewer.username}),
-            {'game': self.game.external_id},
+            reverse('favorite-list'),
+            {'game': self.game.slug},
             format='json',
         )
         delete_response = self.client.delete(
             reverse(
-                'user-favorite-detail',
-                kwargs={
-                    'username': self.viewer.username,
-                    'external_id': self.game.external_id,
-                },
+                'favorite-detail',
+                kwargs={'game_identifier': self.game.external_id},
             )
         )
 
         self.assertEqual(create_response.status_code, status.HTTP_401_UNAUTHORIZED)
         self.assertEqual(delete_response.status_code, status.HTTP_401_UNAUTHORIZED)
 
-    def test_users_can_only_change_favorites_on_their_own_profile_url(self):
+    def test_favorite_creation_rejects_unknown_game_slug_or_id(self):
         response = self.client.post(
-            reverse('user-favorites', kwargs={'username': self.profile.username}),
-            {'game': self.game.external_id},
+            reverse('favorite-list'),
+            {'game': 'missing-game'},
             format='json',
         )
 
-        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertFalse(self.profile.favorite_games.exists())
+
+    def test_profile_favorites_route_is_read_only(self):
+        response = self.client.post(
+            reverse('user-favorites', kwargs={'username': self.viewer.username}),
+            {'game': self.game.slug},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_405_METHOD_NOT_ALLOWED)
+        self.assertFalse(self.viewer.favorite_games.exists())
+
+    def test_user_can_add_and_remove_games_from_backlog_by_slug_or_id(self):
+        response = self.client.post(
+            reverse('backlog-list'),
+            {'game': self.game.slug},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertTrue(self.viewer.backlog_games.filter(pk=self.game.pk).exists())
+
+        duplicate_response = self.client.post(
+            reverse('backlog-list'),
+            {'game': self.game.external_id},
+            format='json',
+        )
+        self.assertEqual(duplicate_response.status_code, status.HTTP_200_OK)
+        self.assertEqual(self.viewer.backlog_games.count(), 1)
+
+        self.client.force_authenticate(user=None)
+        list_response = self.client.get(
+            reverse('user-backlog', kwargs={'username': self.viewer.username})
+        )
+        self.assertEqual(list_response.status_code, status.HTTP_200_OK)
+        self.assertEqual(list_response.data[0]['slug'], self.game.slug)
+
+        self.client.force_authenticate(user=self.viewer)
+        delete_response = self.client.delete(
+            reverse(
+                'backlog-detail',
+                kwargs={'game_identifier': self.game.external_id},
+            )
+        )
+        self.assertEqual(delete_response.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(self.viewer.backlog_games.filter(pk=self.game.pk).exists())
+
+    def test_backlog_changes_require_authentication(self):
+        self.client.force_authenticate(user=None)
+
+        create_response = self.client.post(
+            reverse('backlog-list'),
+            {'game': self.game.slug},
+            format='json',
+        )
+        delete_response = self.client.delete(
+            reverse(
+                'backlog-detail',
+                kwargs={'game_identifier': self.game.slug},
+            )
+        )
+
+        self.assertEqual(create_response.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertEqual(delete_response.status_code, status.HTTP_401_UNAUTHORIZED)
 
     def test_following_is_one_way_and_duplicate_follow_is_idempotent(self):
         url = reverse('user-follow', kwargs={'username': self.profile.username})
